@@ -2,7 +2,10 @@ export async function POST(request: Request) {
   try {
     const { messages } = await request.json()
 
-    if (!process.env.GROQ_API_KEY) {
+    // API key se invisible/BOM characters hata do (ye hi crash kar rahe the)
+    const apiKey = process.env.GROQ_API_KEY?.replace(/[^\x20-\x7E]/g, '').trim()
+
+    if (!apiKey) {
       return Response.json({ error: 'GROQ_API_KEY is not set' }, { status: 500 })
     }
 
@@ -10,7 +13,7 @@ export async function POST(request: Request) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: 'llama-3.3-70b-versatile',
