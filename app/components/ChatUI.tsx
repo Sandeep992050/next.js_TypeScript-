@@ -202,12 +202,15 @@ export default function ChatUI() {
         body: JSON.stringify({ messages: newMessages }),
       })
       const data = await res.json()
+      if (!res.ok) {
+        throw new Error(data.error ?? 'API error')
+      }
       const assistantMessage: Message = data.choices[0].message
       setMessages([...newMessages, assistantMessage])
-    } catch {
+    } catch (err) {
       setMessages([
         ...newMessages,
-        { role: 'assistant', content: 'Something went wrong. Please try again.' },
+        { role: 'assistant', content: `Error: ${err instanceof Error ? err.message : 'Something went wrong. Please try again.'}` },
       ])
     } finally {
       setLoading(false)
