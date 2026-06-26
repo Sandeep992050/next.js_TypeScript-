@@ -1,65 +1,355 @@
-import Image from "next/image";
+"use client";
+
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { VIDEOS, CATS } from "./data";
+import { Play, Search, Plus, Bell, ArrowLeft } from "./icons";
+import type { ModalVideo } from "./VideoModal";
+import { searchYouTube, timeAgo, YTResult } from "./lib/youtube";
+import FeaturedCarousel from "./components/FeaturedCarousel";
+import VideoCard from "./components/VideoCard";
+
+// Loaded only when a user first clicks a video — keeps initial bundle smaller
+const VideoModal = dynamic(() => import("./VideoModal"), { ssr: false });
 
 export default function Home() {
+  const [activeCat, setActiveCat] = useState("All");
+  const [query, setQuery] = useState("");
+  const [modalVideo, setModalVideo] = useState<ModalVideo | null>(null);
+  const [ytResults, setYtResults] = useState<YTResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchMode, setSearchMode] = useState(false);
+  const [ytError, setYtError] = useState<string | null>(null);
+
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [activeSugg, setActiveSugg] = useState(-1);
+  const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchFormRef = useRef<HTMLFormElement>(null);
+
+  const clearSearch = useCallback(() => {
+    setSearchMode(false);
+    setYtResults([]);
+    setYtError(null);
+    setQuery("");
+    setSuggestions([]);
+    setShowSuggestions(false);
+    setActiveSugg(-1);
+  }, []);
+
+  const handleYTSearch = useCallback(async (q: string) => {
+    const trimmed = q.trim();
+    if (!trimmed) { clearSearch(); return; }
+    setShowSuggestions(false);
+    setSuggestions([]);
+    setActiveSugg(-1);
+    setSearchMode(true);
+    setSearching(true);
+    setYtError(null);
+    setYtResults([]);
+    try {
+      const results = await searchYouTube(trimmed);
+      setYtResults(results);
+    } catch (err) {
+      setYtError(err instanceof Error ? err.message : "Search failed. Please try again.");
+    } finally {
+      setSearching(false);
+    }
+  }, [clearSearch]);
+
+  const fetchSuggestions = useCallback(async (q: string) => {
+    if (q.trim().length < 2) { setSuggestions([]); setShowSuggestions(false); return; }
+    try {
+      const res = await fetch(`/api/suggestions?q=${encodeURIComponent(q)}`);
+      const data: string[] = await res.json();
+      setSuggestions(data);
+      setShowSuggestions(data.length > 0);
+      setActiveSugg(-1);
+    } catch {
+      setSuggestions([]);
+      setShowSuggestions(false);
+    }
+  }, []);
+
+  const pickSuggestion = useCallback((s: string) => {
+    setQuery(s);
+    setShowSuggestions(false);
+    setSuggestions([]);
+    setActiveSugg(-1);
+    handleYTSearch(s);
+  }, [handleYTSearch]);
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (searchFormRef.current && !searchFormRef.current.contains(e.target as Node)) {
+        setShowSuggestions(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    setQuery(val);
+    setActiveSugg(-1);
+    if (!val.trim()) { clearSearch(); setSuggestions([]); setShowSuggestions(false); return; }
+    if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+    suggestTimerRef.current = setTimeout(() => fetchSuggestions(val), 220);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!showSuggestions || suggestions.length === 0) {
+      if (e.key === "Enter") { e.preventDefault(); handleYTSearch(query); }
+      return;
+    }
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        setActiveSugg((n) => Math.min(n + 1, suggestions.length - 1));
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        setActiveSugg((n) => Math.max(n - 1, -1));
+        break;
+      case "Enter":
+        e.preventDefault();
+        if (activeSugg >= 0) { pickSuggestion(suggestions[activeSugg]); }
+        else { setShowSuggestions(false); handleYTSearch(query); }
+        break;
+      case "Escape":
+        setShowSuggestions(false);
+        setActiveSugg(-1);
+        break;
+    }
+  };
+
+  // Recalculates only when query or activeCat changes — not on every render
+  const { list, gridTitle } = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = VIDEOS.filter((v) => {
+      const catOk =
+        activeCat === "All" ? true
+        : activeCat === "Trending" ? v.top
+        : activeCat === "Hindi" ? v.lang === "hi"
+        : activeCat === "English" ? v.lang === "en"
+        : v.cat === activeCat;
+      const qOk = !q || v.title.toLowerCase().includes(q) || v.channel.toLowerCase().includes(q);
+      return catOk && qOk;
+    });
+    const title = q
+      ? `Results for "${query}"`
+      : activeCat === "All" ? "Recommended" : activeCat;
+    return { list: filtered, gridTitle: title };
+  }, [query, activeCat]);
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+    <>
+      {/* ── TOP NAV ── */}
+      <nav className="nav">
+        <a className="brand" href="#">
+          <span className="logo"><Play /></span>
+          Play<b>verse</b>
+        </a>
+
+        <form
+          ref={searchFormRef}
+          className="search"
+          onSubmit={(e) => { e.preventDefault(); handleYTSearch(query); }}
+        >
+          <button type="submit" className="search-icon-btn" aria-label="Search YouTube">
+            <Search />
+          </button>
+          <input
+            type="text"
+            placeholder="Search YouTube…"
+            value={query}
+            onChange={handleInputChange}
+            onKeyDown={handleKeyDown}
+            onFocus={() => { if (suggestions.length > 0) setShowSuggestions(true); }}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          {query && (
+            <button
+              type="button"
+              className="search-clear"
+              onClick={clearSearch}
+              aria-label="Clear search"
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+              ✕
+            </button>
+          )}
+
+          {showSuggestions && suggestions.length > 0 && (
+            <div className="suggest-dropdown" role="listbox">
+              {suggestions.map((s, i) => (
+                <div
+                  key={i}
+                  role="option"
+                  aria-selected={activeSugg === i}
+                  className={`suggest-item${activeSugg === i ? " active" : ""}`}
+                  onMouseDown={(e) => { e.preventDefault(); pickSuggestion(s); }}
+                  onMouseEnter={() => setActiveSugg(i)}
+                >
+                  <span className="si-icon"><Search /></span>
+                  <span className="si-text">{s}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </form>
+
+        <div className="nav-actions">
+          <button className="btn-create"><Plus /><span>Create</span></button>
+          <button className="icon-btn" aria-label="Notifications"><Bell /></button>
+          <span className="avatar">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="https://picsum.photos/seed/meprofile/80/80" alt="You" />
+          </span>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+      </nav>
+
+      <main>
+        {searchMode ? (
+          /* ── SEARCH MODE ── */
+          <section>
+            <div className="search-mode-header">
+              <button className="back-to-home" onClick={clearSearch}>
+                <ArrowLeft /> Back
+              </button>
+              {!searching && !ytError && (
+                <span className="search-count">
+                  {ytResults.length > 0
+                    ? `${ytResults.length} results for "${query}"`
+                    : `No results for "${query}"`}
+                </span>
+              )}
+            </div>
+
+            {searching && (
+              <div className="search-loading">
+                <div className="spinner" /> Searching YouTube…
+              </div>
+            )}
+
+            {ytError && <div className="search-error">{ytError}</div>}
+
+            {!searching && ytResults.length > 0 && (
+              <div className="grid">
+                {ytResults.map((r: YTResult, i: number) => (
+                  <div
+                    key={r.videoId ?? `yt-${i}`}
+                    className="card"
+                    role="button"
+                    tabIndex={0}
+                    style={{ animationDelay: `${Math.min(i * 35, 400)}ms` }}
+                    onClick={() =>
+                      setModalVideo({
+                        ytId: r.videoId,
+                        title: r.title,
+                        channel: r.channel,
+                        views: r.views,
+                        ago: timeAgo(r.publishedAt),
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setModalVideo({
+                          ytId: r.videoId,
+                          title: r.title,
+                          channel: r.channel,
+                          views: r.views,
+                          ago: timeAgo(r.publishedAt),
+                        });
+                      }
+                    }}
+                  >
+                    <div className="thumb">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={r.thumbnail} alt="" loading="lazy" />
+                      {r.dur && <span className="dur">{r.dur}</span>}
+                      <div className="thumb-hover">
+                        <span className="pbtn"><Play /></span>
+                      </div>
+                    </div>
+                    <div className="meta">
+                      <div className="av av-letter">{r.channel[0]?.toUpperCase()}</div>
+                      <div className="info">
+                        <div className="vtitle">{r.title}</div>
+                        <div className="channel">{r.channel}</div>
+                        <div className="stats">
+                          {r.views && <>{r.views} views<span className="sep">·</span></>}
+                          {timeAgo(r.publishedAt)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : (
+          /* ── HOME MODE ── */
+          <>
+            {/* Featured Carousel — has its own state & auto-slide timer */}
+            <FeaturedCarousel onSelect={setModalVideo} />
+
+            {/* Category Chips */}
+            <section style={{ marginTop: 30 }}>
+              <div className="chips">
+                {CATS.map((c) => (
+                  <button
+                    key={c}
+                    className={`chip${activeCat === c ? " active" : ""}`}
+                    onClick={() => setActiveCat(c)}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Video Grid — VideoCard is memoized, won't re-render on modal open/close */}
+            <section>
+              <div className="sec-head" style={{ marginTop: 14 }}>
+                <h2>{gridTitle}</h2>
+              </div>
+
+              {list.length === 0 ? (
+                <div className="empty">
+                  <h3>No videos found</h3>
+                  <p>Try another category or search YouTube above.</p>
+                </div>
+              ) : (
+                <div className="grid">
+                  {list.map((v, i) => (
+                    <VideoCard
+                      key={v.id}
+                      video={v}
+                      index={i}
+                      onSelect={setModalVideo}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
       </main>
-    </div>
+
+      <footer>
+        Playverse · Powered by YouTube Data API · Built with Next.js
+      </footer>
+
+      {modalVideo && (
+        <VideoModal
+          video={modalVideo}
+          onClose={() => setModalVideo(null)}
+          onSelect={setModalVideo}
+        />
+      )}
+    </>
   );
 }
