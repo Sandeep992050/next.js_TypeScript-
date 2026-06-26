@@ -20,7 +20,64 @@
 }
 
 body {
-  background: var(--background);
+  background: #0ea5e9;
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans, Arial, Helvetica, sans-serif);
+}
+
+/* ── Scrollbar ─────────────────────────────────────────────────────────────── */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+
+/* ── Weather icon animations ───────────────────────────────────────────────── */
+@keyframes wx-sun {
+  0%, 100% { transform: rotate(0deg);  filter: brightness(1) drop-shadow(0 0 0px rgba(251,191,36,0)); }
+  50%       { transform: rotate(20deg); filter: brightness(1.25) drop-shadow(0 0 14px rgba(251,191,36,0.55)); }
+}
+
+@keyframes wx-float {
+  0%, 100% { transform: translateY(0px); }
+  50%       { transform: translateY(-8px); }
+}
+
+@keyframes wx-rain {
+  0%, 100% { transform: translateY(0px) rotate(-4deg); }
+  50%       { transform: translateY(6px) rotate(-4deg); }
+}
+
+@keyframes wx-snow {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  33%       { transform: translateY(-5px) rotate(-8deg); }
+  66%       { transform: translateY(3px) rotate(8deg); }
+}
+
+@keyframes wx-storm {
+  0%, 90%, 100% { filter: brightness(1);   transform: scale(1); }
+  95%            { filter: brightness(1.6); transform: scale(1.08); }
+}
+
+.wx-sunny { animation: wx-sun   3s   ease-in-out infinite; display: inline-block; }
+.wx-cloudy { animation: wx-float 4s   ease-in-out infinite; display: inline-block; }
+.wx-rainy  { animation: wx-rain  1.3s ease-in-out infinite; display: inline-block; }
+.wx-snowy  { animation: wx-snow  3s   ease-in-out infinite; display: inline-block; }
+.wx-stormy { animation: wx-storm 2s   ease-in-out infinite; display: inline-block; }
+
+/* ── Shimmer skeleton ──────────────────────────────────────────────────────── */
+@keyframes shimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position:  200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(255,255,255,0.08) 25%,
+    rgba(255,255,255,0.18) 50%,
+    rgba(255,255,255,0.08) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s infinite;
 }
