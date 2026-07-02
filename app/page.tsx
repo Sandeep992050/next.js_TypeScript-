@@ -3,9 +3,12 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VIDEOS, CATS } from "./data";
-import { Play, Search, Plus, Bell, ArrowLeft } from "./icons";
+import { Play, Search, Plus, Bell, ArrowLeft, Sun, Moon } from "./icons";
 import type { ModalVideo } from "./VideoModal";
-import { searchYouTube, timeAgo, YTResult } from "./lib/youtube";
+import {
+  searchYouTube, timeAgo, YTResult,
+  YTSortOrder, YTUploadDate, YTDurationFilter,
+} from "./lib/youtube";
 import FeaturedCarousel from "./components/FeaturedCarousel";
 import VideoCard from "./components/VideoCard";
 
@@ -21,11 +24,45 @@ export default function Home() {
   const [searchMode, setSearchMode] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
 
+  const [sortBy, setSortBy] = useState<YTSortOrder>("relevance");
+  const [uploadDate, setUploadDate] = useState<YTUploadDate>("any");
+  const [duration, setDuration] = useState<YTDurationFilter>("any");
+  const lastSearchedQueryRef = useRef("");
+
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeSugg, setActiveSugg] = useState(-1);
   const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchFormRef = useRef<HTMLFormElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    if (typeof window === "undefined") return "dark";
+    return (document.documentElement.getAttribute("data-theme") as "dark" | "light") || "dark";
+  });
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((t) => {
+      const next = t === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      try {
+        localStorage.setItem("theme", next);
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
 
   const clearSearch = useCallback(() => {
     setSearchMode(false);
@@ -40,6 +77,8 @@ export default function Home() {
   const handleYTSearch = useCallback(async (q: string) => {
     const trimmed = q.trim();
     if (!trimmed) { clearSearch(); return; }
+    lastSearchedQueryRef.current = trimmed;
+    searchInputRef.current?.blur();
     setShowSuggestions(false);
     setSuggestions([]);
     setActiveSugg(-1);
@@ -48,14 +87,24 @@ export default function Home() {
     setYtError(null);
     setYtResults([]);
     try {
-      const results = await searchYouTube(trimmed);
+      const results = await searchYouTube(trimmed, { order: sortBy, uploadDate, duration });
       setYtResults(results);
     } catch (err) {
       setYtError(err instanceof Error ? err.message : "Search failed. Please try again.");
     } finally {
       setSearching(false);
     }
-  }, [clearSearch]);
+  }, [clearSearch, sortBy, uploadDate, duration]);
+
+  // Re-runs the last search whenever a filter changes while results are showing
+  const filtersInitRef = useRef(true);
+  useEffect(() => {
+    if (filtersInitRef.current) { filtersInitRef.current = false; return; }
+    if (searchMode && lastSearchedQueryRef.current) {
+      handleYTSearch(lastSearchedQueryRef.current);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortBy, uploadDate, duration]);
 
   const fetchSuggestions = useCallback(async (q: string) => {
     if (q.trim().length < 2) { setSuggestions([]); setShowSuggestions(false); return; }
@@ -145,7 +194,6 @@ export default function Home() {
 
   return (
     <>
-      {/* ── TOP NAV ── */}
       <nav className="nav">
         <a className="brand" href="#">
           <span className="logo"><Play /></span>
@@ -161,6 +209,7 @@ export default function Home() {
             <Search />
           </button>
           <input
+            ref={searchInputRef}
             type="text"
             placeholder="Search YouTube…"
             value={query}
@@ -203,16 +252,49 @@ export default function Home() {
         <div className="nav-actions">
           <button className="btn-create"><Plus /><span>Create</span></button>
           <button className="icon-btn" aria-label="Notifications"><Bell /></button>
-          <span className="avatar">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="https://picsum.photos/seed/meprofile/80/80" alt="You" />
-          </span>
+          <div className="profile-wrap" ref={profileRef}>
+            <button
+              type="button"
+              className={`avatar${profileOpen ? " open" : ""}`}
+              onClick={() => setProfileOpen((v) => !v)}
+              aria-label="Profile menu"
+              aria-haspopup="true"
+              aria-expanded={profileOpen}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="https://picsum.photos/seed/meprofile/80/80" alt="You" />
+            </button>
+            {profileOpen && (
+              <div className="profile-menu" role="menu">
+                <div className="profile-menu-header">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src="https://picsum.photos/seed/meprofile/80/80" alt="" />
+                  <div>
+                    <div className="profile-menu-name">You</div>
+                    <div className="profile-menu-email">Playverse account</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="theme-toggle-item"
+                  onClick={toggleTheme}
+                  role="menuitemcheckbox"
+                  aria-checked={theme === "dark"}
+                >
+                  <span className="tti-left">
+                    {theme === "dark" ? <Moon /> : <Sun />}
+                    Dark Mode
+                  </span>
+                  <span className={`toggle-sw${theme === "dark" ? " on" : ""}`} />
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </nav>
 
       <main>
         {searchMode ? (
-          /* ── SEARCH MODE ── */
           <section>
             <div className="search-mode-header">
               <button className="back-to-home" onClick={clearSearch}>
@@ -225,6 +307,38 @@ export default function Home() {
                     : `No results for "${query}"`}
                 </span>
               )}
+            </div>
+
+            <div className="filter-bar">
+              <label className="filter-item">
+                <span>Sort by</span>
+                <select value={sortBy} onChange={(e) => setSortBy(e.target.value as YTSortOrder)}>
+                  <option value="relevance">Relevance</option>
+                  <option value="date">Upload date</option>
+                  <option value="viewCount">View count</option>
+                  <option value="rating">Rating</option>
+                </select>
+              </label>
+              <label className="filter-item">
+                <span>Upload date</span>
+                <select value={uploadDate} onChange={(e) => setUploadDate(e.target.value as YTUploadDate)}>
+                  <option value="any">Any time</option>
+                  <option value="hour">Last hour</option>
+                  <option value="today">Today</option>
+                  <option value="week">This week</option>
+                  <option value="month">This month</option>
+                  <option value="year">This year</option>
+                </select>
+              </label>
+              <label className="filter-item">
+                <span>Duration</span>
+                <select value={duration} onChange={(e) => setDuration(e.target.value as YTDurationFilter)}>
+                  <option value="any">Any length</option>
+                  <option value="short">Under 4 minutes</option>
+                  <option value="medium">4–20 minutes</option>
+                  <option value="long">Over 20 minutes</option>
+                </select>
+              </label>
             </div>
 
             {searching && (
@@ -251,6 +365,7 @@ export default function Home() {
                         channel: r.channel,
                         views: r.views,
                         ago: timeAgo(r.publishedAt),
+                        description: r.description,
                       })
                     }
                     onKeyDown={(e) => {
@@ -262,6 +377,7 @@ export default function Home() {
                           channel: r.channel,
                           views: r.views,
                           ago: timeAgo(r.publishedAt),
+                          description: r.description,
                         });
                       }
                     }}
@@ -291,12 +407,9 @@ export default function Home() {
             )}
           </section>
         ) : (
-          /* ── HOME MODE ── */
           <>
-            {/* Featured Carousel — has its own state & auto-slide timer */}
             <FeaturedCarousel onSelect={setModalVideo} />
 
-            {/* Category Chips */}
             <section style={{ marginTop: 30 }}>
               <div className="chips">
                 {CATS.map((c) => (
@@ -311,7 +424,6 @@ export default function Home() {
               </div>
             </section>
 
-            {/* Video Grid — VideoCard is memoized, won't re-render on modal open/close */}
             <section>
               <div className="sec-head" style={{ marginTop: 14 }}>
                 <h2>{gridTitle}</h2>

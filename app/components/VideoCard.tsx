@@ -1,6 +1,7 @@
 import { memo } from "react";
 import type { Video } from "../data";
 import type { ModalVideo } from "../VideoModal";
+import { toModalVideo } from "../VideoModal";
 import { Play, Verified } from "../icons";
 
 interface Props {
@@ -10,27 +11,18 @@ interface Props {
 }
 
 function VideoCard({ video: v, index: i, onSelect }: Props) {
+  const select = () => onSelect(toModalVideo(v));
   return (
     <div
       className="card"
       role="button"
       tabIndex={0}
       style={{ animationDelay: `${Math.min(i * 40, 400)}ms` }}
-      onClick={() =>
-        onSelect({
-          ytId: v.ytId, title: v.title, channel: v.channel,
-          avatar: v.avatar, views: v.views, ago: v.ago,
-          cat: v.cat, lang: v.lang, verified: v.verified,
-        })
-      }
+      onClick={select}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onSelect({
-            ytId: v.ytId, title: v.title, channel: v.channel,
-            avatar: v.avatar, views: v.views, ago: v.ago,
-            cat: v.cat, lang: v.lang, verified: v.verified,
-          });
+          select();
         }
       }}
     >

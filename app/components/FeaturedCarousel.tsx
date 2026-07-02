@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FEATURED } from "../data";
 import { Chevron, Play } from "../icons";
 import type { ModalVideo } from "../VideoModal";
+import { toModalVideo } from "../VideoModal";
 
 interface Props {
   onSelect: (v: ModalVideo) => void;
@@ -102,21 +103,11 @@ export default function FeaturedCarousel({ onSelect }: Props) {
             className="feat-card"
             role="button"
             tabIndex={0}
-            onClick={() =>
-              onSelect({
-                ytId: v.ytId, title: v.title, channel: v.channel,
-                avatar: v.avatar, views: v.views, ago: v.ago,
-                cat: v.cat, lang: v.lang, verified: v.verified,
-              })
-            }
+            onClick={() => onSelect(toModalVideo(v))}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
-                onSelect({
-                  ytId: v.ytId, title: v.title, channel: v.channel,
-                  avatar: v.avatar, views: v.views, ago: v.ago,
-                  cat: v.cat, lang: v.lang, verified: v.verified,
-                });
+                onSelect(toModalVideo(v));
               }
             }}
           >

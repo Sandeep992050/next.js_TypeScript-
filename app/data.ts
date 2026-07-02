@@ -755,3 +755,26 @@ export const FEATURED: (Video & { rank: number })[] = [
   ...VIDEOS.filter((v) => v.top),
   ...VIDEOS.filter((v) => !v.top),
 ].slice(0, 8).map((v, i) => ({ ...v, rank: i + 1 }));
+
+const CAT_BLURB: Record<string, string> = {
+  Music: "Official music video — stream and add it to your playlist.",
+  Bollywood: "A blockbuster moment straight from the movie, in full HD.",
+  Comedy: "Guaranteed laughs — sit back and enjoy the sketch.",
+  Education: "Learn something new today, explained simply and clearly.",
+  Gaming: "High-stakes gameplay and big reactions from start to finish.",
+  Cooking: "A step-by-step recipe you can recreate at home.",
+  Fitness: "Follow along and work up a sweat with this routine.",
+  Travel: "Come along for the ride and explore somewhere new.",
+  Tech: "The latest in tech, unboxed and explained.",
+  Live: "Recorded from a live stream — the energy of the moment.",
+};
+
+export function generateDescription(v: Video): string {
+  const blurb = CAT_BLURB[v.cat] ?? "Watch the full video below.";
+  return (
+    `${blurb}\n\n` +
+    `${v.title}\n\n` +
+    `Uploaded by ${v.channel}. Don't forget to like, share and subscribe for more ${v.cat.toLowerCase()} content.\n\n` +
+    `Category: ${v.cat} · Language: ${v.lang === "hi" ? "Hindi" : "English"} · ${v.views} views · ${v.ago}`
+  );
+}

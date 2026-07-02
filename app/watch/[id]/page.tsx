@@ -3,8 +3,16 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { VIDEOS } from "../../data";
+import { VIDEOS, generateDescription } from "../../data";
 import { Play, Verified, ThumbsUp, ThumbsDown, Share, ArrowLeft, Bell, Search, Plus, Bookmark } from "../../icons";
+import { useOrientationFullscreen } from "../../hooks/useOrientationFullscreen";
+import FullscreenButton from "../../components/FullscreenButton";
+import Description from "../../components/Description";
+
+interface YTPlayerInstance {
+  destroy: () => void;
+  getCurrentTime: () => number;
+}
 
 declare global {
   interface Window {
@@ -17,16 +25,20 @@ declare global {
           height?: string;
           playerVars?: Record<string, unknown>;
           events?: {
+            onReady?: (e: { target: YTPlayerInstance }) => void;
             onStateChange?: (e: { data: number }) => void;
             onError?: (e: { data: number }) => void;
           };
         }
-      ) => { destroy: () => void };
+      ) => YTPlayerInstance;
       PlayerState: { ENDED: 0 };
     };
     onYouTubeIframeAPIReady: () => void;
   }
 }
+
+const PROGRESS_KEY = (id: number) => `pv_progress_${id}`;
+const RESUME_MIN_SECONDS = 8;
 
 export default function WatchPage() {
   const { id } = useParams<{ id: string }>();
@@ -41,17 +53,31 @@ export default function WatchPage() {
   const [autoplay, setAutoplay] = useState(true);
   const [saved, setSaved] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [resumeNotice, setResumeNotice] = useState<number | null>(null);
+  const [miniPlayer, setMiniPlayer] = useState(false);
+  const [slotHeight, setSlotHeight] = useState<number | null>(null);
 
   const autoplayRef = useRef(true);
-  const playerRef = useRef<{ destroy: () => void } | null>(null);
+  const playerRef = useRef<YTPlayerInstance | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const playerWrapRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const progressTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const resumeNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const miniDismissedRef = useRef(false);
+  const { isFullscreen, forcedLandscape, toggleFullscreen } = useOrientationFullscreen(playerWrapRef);
 
   useEffect(() => {
     const store = localStorage.getItem("wl");
     const list: number[] = store ? JSON.parse(store) : [];
     setSaved(list.includes(Number(id)));
   }, [id]);
+
+  useEffect(() => {
+    document.body.style.overflow = isFullscreen ? "hidden" : "";
+    return () => { document.body.style.overflow = ""; };
+  }, [isFullscreen]);
 
   const cancelCountdown = useCallback(() => {
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
@@ -80,8 +106,18 @@ export default function WatchPage() {
     const container = containerRef.current;
     const nextId = nextVideo?.id;
 
+    let savedSeconds = 0;
+    try {
+      savedSeconds = Number(localStorage.getItem(PROGRESS_KEY(video.id)) ?? 0);
+    } catch {}
+
+    const stopProgressTimer = () => {
+      if (progressTimerRef.current) { clearInterval(progressTimerRef.current); progressTimerRef.current = null; }
+    };
+
     const initPlayer = () => {
       playerRef.current?.destroy();
+      stopProgressTimer();
       const el = document.createElement("div");
       container.innerHTML = "";
       container.appendChild(el);
@@ -89,11 +125,32 @@ export default function WatchPage() {
         videoId: video.ytId,
         width: "100%",
         height: "100%",
-        playerVars: { autoplay: 1, rel: 0, modestbranding: 1, origin: window.location.origin },
+        playerVars: {
+          autoplay: 1, rel: 0, modestbranding: 1, fs: 0, origin: window.location.origin,
+          ...(savedSeconds >= RESUME_MIN_SECONDS ? { start: Math.floor(savedSeconds) } : {}),
+        },
         events: {
+          onReady: () => {
+            if (savedSeconds >= RESUME_MIN_SECONDS) {
+              setResumeNotice(Math.floor(savedSeconds));
+              if (resumeNoticeTimerRef.current) clearTimeout(resumeNoticeTimerRef.current);
+              resumeNoticeTimerRef.current = setTimeout(() => setResumeNotice(null), 5000);
+            }
+            stopProgressTimer();
+            progressTimerRef.current = setInterval(() => {
+              try {
+                const t = playerRef.current?.getCurrentTime();
+                if (typeof t === "number" && t > 3) {
+                  localStorage.setItem(PROGRESS_KEY(video.id), String(Math.floor(t)));
+                }
+              } catch {}
+            }, 5000);
+          },
           onStateChange: (e) => {
-            if (e.data === 0 && autoplayRef.current && nextId != null) {
-              startCountdown(nextId);
+            if (e.data === 0) {
+              stopProgressTimer();
+              try { localStorage.removeItem(PROGRESS_KEY(video.id)); } catch {}
+              if (autoplayRef.current && nextId != null) startCountdown(nextId);
             }
           },
           onError: () => {
@@ -101,7 +158,7 @@ export default function WatchPage() {
             playerRef.current = null;
             if (container) {
               const iframe = document.createElement("iframe");
-              iframe.src = `https://www.youtube-nocookie.com/embed/${video.ytId}?autoplay=1&rel=0&modestbranding=1`;
+              iframe.src = `https://www.youtube-nocookie.com/embed/${video.ytId}?autoplay=1&rel=0&modestbranding=1&fs=0`;
               iframe.style.cssText = "width:100%;height:100%;border:none";
               iframe.allowFullscreen = true;
               iframe.allow = "autoplay; encrypted-media";
@@ -126,10 +183,55 @@ export default function WatchPage() {
 
     return () => {
       cancelCountdown();
+      stopProgressTimer();
+      if (resumeNoticeTimerRef.current) { clearTimeout(resumeNoticeTimerRef.current); resumeNoticeTimerRef.current = null; }
+      setResumeNotice(null);
       playerRef.current?.destroy();
       playerRef.current = null;
     };
   }, [video?.id]);
+
+  // ── Mini-player: shrink into a floating corner box once the player scrolls
+  // out from under the sticky nav; a spacer keeps layout below from jumping.
+  useEffect(() => {
+    const wrap = playerWrapRef.current;
+    if (!wrap) return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (!wrap.classList.contains("mini-player")) setSlotHeight(entry.contentRect.height);
+      }
+    });
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return;
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          miniDismissedRef.current = false;
+          setMiniPlayer(false);
+        } else if (!miniDismissedRef.current && !isFullscreen) {
+          setMiniPlayer(true);
+        }
+      },
+      { rootMargin: "-72px 0px 0px 0px", threshold: 0 }
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  }, [isFullscreen]);
+
+  const restoreFromMini = useCallback(() => {
+    sentinelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const dismissMini = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    miniDismissedRef.current = true;
+    setMiniPlayer(false);
+  }, []);
 
   const toggleSave = () => {
     const store = localStorage.getItem("wl");
@@ -173,12 +275,30 @@ export default function WatchPage() {
       </div>
 
       <div className="watch-layout">
-        {/* ── MAIN ── */}
         <main className="watch-main">
-          <div className="player-wrap">
+          <div ref={sentinelRef} />
+          <div
+            ref={playerWrapRef}
+            className={`player-wrap${isFullscreen ? " player-fullscreen" : ""}${forcedLandscape ? " forced-landscape" : ""}${miniPlayer ? " mini-player" : ""}`}
+            onClick={miniPlayer ? restoreFromMini : undefined}
+            role={miniPlayer ? "button" : undefined}
+          >
             <div ref={containerRef} className="yt-container" />
 
-            {/* COUNTDOWN OVERLAY */}
+            <FullscreenButton isFullscreen={isFullscreen} onToggle={toggleFullscreen} />
+
+            {miniPlayer && (
+              <button className="mini-player-close" onClick={dismissMini} aria-label="Close mini player">
+                ✕
+              </button>
+            )}
+
+            {resumeNotice !== null && (
+              <div className="resume-toast">
+                Resumed from {Math.floor(resumeNotice / 60)}:{String(resumeNotice % 60).padStart(2, "0")}
+              </div>
+            )}
+
             {countdown !== null && nextVideo && (
               <div className="countdown-overlay">
                 <div className="cnt-label">Up Next in <span>{countdown}s</span></div>
@@ -199,6 +319,7 @@ export default function WatchPage() {
               </div>
             )}
           </div>
+          {miniPlayer && <div style={{ height: slotHeight ?? 0 }} />}
 
           <h1 className="watch-title">{video.title}</h1>
 
@@ -238,9 +359,10 @@ export default function WatchPage() {
             <span className="wdot" />
             <span className={`wstat wlang ${video.lang}`}>{video.lang === "hi" ? "हिंदी" : "English"}</span>
           </div>
+
+          <Description text={generateDescription(video)} />
         </main>
 
-        {/* ── SIDEBAR ── */}
         <aside className="watch-sidebar">
           <div className="autoplay-row">
             <div>

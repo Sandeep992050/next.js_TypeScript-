@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ThumbsUp, ThumbsDown, Share, Bookmark, Verified, Play } from "./icons";
-import { VIDEOS, Video } from "./data";
+import { VIDEOS, Video, generateDescription } from "./data";
+import { useOrientationFullscreen } from "./hooks/useOrientationFullscreen";
+import FullscreenButton from "./components/FullscreenButton";
+import Description from "./components/Description";
 
 export interface ModalVideo {
   ytId: string;
@@ -14,13 +17,15 @@ export interface ModalVideo {
   cat?: string;
   lang?: "hi" | "en";
   verified?: boolean;
+  description?: string;
 }
 
-function toModalVideo(v: Video): ModalVideo {
+export function toModalVideo(v: Video): ModalVideo {
   return {
     ytId: v.ytId, title: v.title, channel: v.channel,
     avatar: v.avatar, views: v.views, ago: v.ago,
     cat: v.cat, lang: v.lang, verified: v.verified,
+    description: generateDescription(v),
   };
 }
 
@@ -35,8 +40,17 @@ export default function VideoModal({ video, onClose, onSelect }: Props) {
   const [disliked, setDisliked] = useState(false);
   const [saved, setSaved] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
+  const playerWrapRef = useRef<HTMLDivElement>(null);
+  const { isFullscreen, forcedLandscape, toggleFullscreen } = useOrientationFullscreen(playerWrapRef);
 
-  // Lock scroll + ESC to close
+  const [prevYtId, setPrevYtId] = useState(video.ytId);
+  if (video.ytId !== prevYtId) {
+    setPrevYtId(video.ytId);
+    setLiked(false);
+    setDisliked(false);
+    setSubscribed(false);
+  }
+
   useEffect(() => {
     document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -47,14 +61,6 @@ export default function VideoModal({ video, onClose, onSelect }: Props) {
     };
   }, [onClose]);
 
-  // Reset like/subscribe when switching videos
-  useEffect(() => {
-    setLiked(false);
-    setDisliked(false);
-    setSubscribed(false);
-  }, [video.ytId]);
-
-  // Related: prefer same category & language, then fill with others
   const related = VIDEOS.filter((v) => v.ytId !== video.ytId)
     .sort((a, b) => {
       const score = (v: Video) =>
@@ -71,16 +77,19 @@ export default function VideoModal({ video, onClose, onSelect }: Props) {
         </button>
 
         <div className="modal-layout">
-          {/* ─── LEFT: PLAYER + INFO ─── */}
           <div className="modal-main">
-            <div className="modal-player-wrap">
+            <div
+              ref={playerWrapRef}
+              className={`modal-player-wrap${isFullscreen ? " player-fullscreen" : ""}${forcedLandscape ? " forced-landscape" : ""}`}
+            >
               <iframe
                 key={video.ytId}
-                src={`https://www.youtube.com/embed/${video.ytId}?autoplay=1&rel=0&modestbranding=1`}
+                src={`https://www.youtube.com/embed/${video.ytId}?autoplay=1&rel=0&modestbranding=1&fs=0`}
                 allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
                 allowFullScreen
                 title={video.title}
               />
+              <FullscreenButton isFullscreen={isFullscreen} onToggle={toggleFullscreen} />
             </div>
 
             {/* Fallback if video is region-locked or embedding disabled */}
@@ -158,9 +167,12 @@ export default function VideoModal({ video, onClose, onSelect }: Props) {
                 )}
               </div>
             )}
+
+            <Description
+              text={video.description || `Uploaded by ${video.channel}.`}
+            />
           </div>
 
-          {/* ─── RIGHT: RELATED VIDEOS ─── */}
           <aside className="modal-sidebar">
             <div className="sidebar-label">Up next</div>
             {related.map((v) => (

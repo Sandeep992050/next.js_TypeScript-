@@ -49,22 +49,74 @@ export function timeAgo(iso: string): string {
   return "Today";
 }
 
-export async function searchYouTube(query: string): Promise<YTResult[]> {
-  const searchUrl =
+interface YTSearchItem {
+  id?: { videoId?: string };
+  snippet: {
+    title: string;
+    channelTitle: string;
+    description: string;
+    publishedAt: string;
+    thumbnails: { high?: { url: string }; medium?: { url: string } };
+  };
+}
+
+interface YTSearchResponse {
+  error?: { message?: string };
+  items?: YTSearchItem[];
+}
+
+interface YTVideoStatsItem {
+  id: string;
+  statistics?: { viewCount?: string };
+  contentDetails?: { duration?: string };
+}
+
+interface YTVideosResponse {
+  items?: YTVideoStatsItem[];
+}
+
+export type YTSortOrder = "relevance" | "date" | "viewCount" | "rating";
+export type YTUploadDate = "any" | "hour" | "today" | "week" | "month" | "year";
+export type YTDurationFilter = "any" | "short" | "medium" | "long";
+
+export interface YTSearchFilters {
+  order?: YTSortOrder;
+  uploadDate?: YTUploadDate;
+  duration?: YTDurationFilter;
+}
+
+const UPLOAD_DATE_MS: Record<Exclude<YTUploadDate, "any">, number> = {
+  hour: 3_600_000,
+  today: 86_400_000,
+  week: 7 * 86_400_000,
+  month: 30 * 86_400_000,
+  year: 365 * 86_400_000,
+};
+
+export async function searchYouTube(query: string, filters: YTSearchFilters = {}): Promise<YTResult[]> {
+  const { order = "relevance", uploadDate = "any", duration = "any" } = filters;
+
+  let searchUrl =
     `https://www.googleapis.com/youtube/v3/search` +
     `?part=snippet&type=video&maxResults=20` +
-    `&q=${encodeURIComponent(query)}&key=${KEY}`;
+    `&q=${encodeURIComponent(query)}&key=${KEY}` +
+    `&order=${order}`;
+
+  if (duration !== "any") searchUrl += `&videoDuration=${duration}`;
+  if (uploadDate !== "any") {
+    const publishedAfter = new Date(Date.now() - UPLOAD_DATE_MS[uploadDate]).toISOString();
+    searchUrl += `&publishedAfter=${publishedAfter}`;
+  }
 
   const res = await fetch(searchUrl);
-  const json = await res.json();
+  const json: YTSearchResponse = await res.json();
 
   if (json.error) throw new Error(json.error.message ?? "YouTube search failed");
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const items: YTResult[] = (json.items ?? [])
-    .filter((item: any) => item.id?.videoId)   // drop channels/playlists (no videoId)
-    .map((item: any) => ({
-      videoId: item.id.videoId as string,
+    .filter((item): item is YTSearchItem & { id: { videoId: string } } => !!item.id?.videoId)
+    .map((item) => ({
+      videoId: item.id.videoId,
       title: decodeEntities(item.snippet.title),
       channel: item.snippet.channelTitle,
       thumbnail:
@@ -75,14 +127,13 @@ export async function searchYouTube(query: string): Promise<YTResult[]> {
       description: decodeEntities(item.snippet.description),
     }));
 
-  // Fetch view counts + durations in a second call
   const ids = items.map((i) => i.videoId).join(",");
   try {
     const statsRes = await fetch(
       `https://www.googleapis.com/youtube/v3/videos` +
         `?part=statistics,contentDetails&id=${ids}&key=${KEY}`
     );
-    const statsJson = await statsRes.json();
+    const statsJson: YTVideosResponse = await statsRes.json();
     const statsMap = new Map<string, { views: string; dur: string }>();
     for (const item of statsJson.items ?? []) {
       statsMap.set(item.id, {

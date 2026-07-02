@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+type GoogleSuggestResponse = [query: string, suggestions: string[], ...rest: unknown[]];
 
 export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams.get("q") ?? "";
@@ -16,9 +17,8 @@ export async function GET(req: NextRequest) {
       next: { revalidate: 30 },
     });
 
-    const data = await res.json();
-    // Response: ["query", ["suggestion1", "suggestion2", ...], ...]
-    const suggestions: string[] = (data[1] ?? []).slice(0, 9);
+    const data: GoogleSuggestResponse = await res.json();
+    const suggestions = (data[1] ?? []).slice(0, 9);
     return NextResponse.json(suggestions);
   } catch {
     return NextResponse.json([]);

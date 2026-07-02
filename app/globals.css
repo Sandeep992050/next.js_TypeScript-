@@ -18,6 +18,27 @@
   --radius-sm: 12px;
   --shadow: 0 18px 50px -18px rgba(0, 0, 0, 0.7);
   --nav-h: 64px;
+  --bg-glow-1: rgba(255, 138, 61, 0.1);
+  --bg-glow-2: rgba(139, 123, 255, 0.1);
+  --nav-bg: rgba(10, 10, 14, 0.72);
+  --modal-backdrop: rgba(0, 0, 0, 0.87);
+}
+
+[data-theme="light"] {
+  --ink: #f4f4f8;
+  --surface-1: #ffffff;
+  --surface-2: #f0f1f5;
+  --surface-3: #e5e6ed;
+  --line: rgba(10, 10, 30, 0.08);
+  --line-strong: rgba(10, 10, 30, 0.14);
+  --text: #14141a;
+  --muted: #5c5c6e;
+  --muted-dim: #86869a;
+  --shadow: 0 18px 50px -18px rgba(20, 20, 30, 0.18);
+  --bg-glow-1: rgba(255, 138, 61, 0.14);
+  --bg-glow-2: rgba(139, 123, 255, 0.14);
+  --nav-bg: rgba(255, 255, 255, 0.78);
+  --modal-backdrop: rgba(20, 20, 30, 0.5);
 }
 
 * {
@@ -28,14 +49,15 @@ html {
 }
 body {
   background:
-    radial-gradient(1100px 520px at 78% -8%, rgba(255, 138, 61, 0.1), transparent 60%),
-    radial-gradient(1000px 600px at 8% 0%, rgba(139, 123, 255, 0.1), transparent 55%),
+    radial-gradient(1100px 520px at 78% -8%, var(--bg-glow-1), transparent 60%),
+    radial-gradient(1000px 600px at 8% 0%, var(--bg-glow-2), transparent 55%),
     var(--ink);
   color: var(--text);
   font-family: 'Inter', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
   overflow-x: hidden;
+  transition: background-color 0.25s ease, color 0.25s ease;
 }
 h1,
 h2,
@@ -90,7 +112,7 @@ button {
   align-items: center;
   gap: 22px;
   padding: 0 clamp(14px, 4vw, 40px);
-  background: rgba(10, 10, 14, 0.72);
+  background: var(--nav-bg);
   backdrop-filter: blur(20px) saturate(160%);
   border-bottom: 1px solid var(--line);
 }
@@ -193,6 +215,10 @@ button {
   height: 19px;
   color: var(--text);
 }
+.profile-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
 .avatar {
   width: 42px;
   height: 42px;
@@ -200,6 +226,12 @@ button {
   background: var(--accent-grad);
   padding: 2px;
   flex-shrink: 0;
+  display: block;
+  transition: box-shadow 0.2s;
+}
+.avatar:hover,
+.avatar.open {
+  box-shadow: 0 0 0 3px var(--surface-2), 0 0 0 4px var(--line-strong);
 }
 .avatar img {
   width: 100%;
@@ -207,6 +239,70 @@ button {
   border-radius: 50%;
   object-fit: cover;
   display: block;
+}
+
+/* ---------- PROFILE MENU ---------- */
+.profile-menu {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: 0;
+  z-index: 500;
+  width: 240px;
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.5);
+  animation: mFadeIn 0.15s ease;
+}
+.profile-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 12px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+.profile-menu-header img {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.profile-menu-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.profile-menu-email {
+  font-size: 12px;
+  color: var(--muted);
+}
+.theme-toggle-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  transition: background 0.15s;
+}
+.theme-toggle-item:hover {
+  background: var(--surface-3);
+}
+.theme-toggle-item .tti-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.theme-toggle-item svg {
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
 }
 .btn-create {
   display: flex;
@@ -905,6 +1001,121 @@ footer {
   border: none;
 }
 
+/* ── ROTATE-TO-FULLSCREEN (mobile, landscape) ── */
+/* Compound selectors (two classes) out-specify the base .player-wrap /
+   .modal-player-wrap rules regardless of source order, so this doesn't
+   need !important to win. */
+.player-wrap.player-fullscreen,
+.modal-player-wrap.player-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  aspect-ratio: unset;
+  z-index: 9999;
+  border-radius: 0;
+  border: none;
+}
+
+/* CSS-rotation fallback for browsers that won't lock screen orientation
+   (mainly iOS Safari): visually fills the screen in landscape while the
+   phone itself stays physically portrait. */
+.player-fullscreen.forced-landscape {
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  width: 100dvh;
+  height: 100vw;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+}
+
+/* ── MINI-PLAYER (floating corner box while scrolling) ── */
+.player-wrap.mini-player {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  width: 340px;
+  height: 191px;
+  aspect-ratio: unset;
+  z-index: 800;
+  cursor: pointer;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  animation: mini-in 0.25s ease;
+}
+@keyframes mini-in {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.player-wrap.mini-player .fullscreen-btn,
+.player-wrap.mini-player .countdown-overlay {
+  display: none;
+}
+.mini-player-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  z-index: 5;
+}
+@media (max-width: 640px) {
+  .player-wrap.mini-player {
+    width: 200px;
+    height: 112px;
+    right: 12px;
+    bottom: 12px;
+  }
+}
+
+.resume-toast {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  z-index: 5;
+  animation: mini-in 0.2s ease;
+}
+
+.fullscreen-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 10, 14, 0.55);
+  border: none;
+  border-radius: 8px;
+  color: #fff;
+  cursor: pointer;
+  z-index: 10;
+  transition: background 0.15s ease;
+}
+.fullscreen-btn:hover {
+  background: rgba(10, 10, 14, 0.8);
+}
+.fullscreen-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
 /* ── COUNTDOWN OVERLAY ── */
 .countdown-overlay {
   position: absolute;
@@ -1152,6 +1363,42 @@ footer {
   flex-shrink: 0;
 }
 
+.desc-box {
+  margin-top: 12px;
+  padding: 14px 18px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.desc-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.desc-text.expanded {
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+.desc-toggle {
+  margin-top: 8px;
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+.desc-toggle:hover {
+  color: var(--accent);
+}
+
 /* ---------- WATCH SIDEBAR ---------- */
 .watch-sidebar {
   width: 380px;
@@ -1381,6 +1628,41 @@ footer {
   font-size: 13.5px;
   color: var(--muted);
 }
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+.filter-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+.filter-item span {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.filter-item select {
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+.filter-item select option {
+  background: var(--surface-2);
+  color: var(--text);
+}
 .search-loading {
   display: flex;
   align-items: center;
@@ -1432,7 +1714,7 @@ footer {
   position: fixed;
   inset: 0;
   z-index: 999;
-  background: rgba(0, 0, 0, 0.87);
+  background: var(--modal-backdrop);
   backdrop-filter: blur(8px);
   display: flex;
   align-items: center;

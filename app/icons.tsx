@@ -1,4 +1,3 @@
-// app/icons.tsx — small inline SVG icons (no extra dependency)
 export const Play = ({ className = "" }: { className?: string }) => (
   <svg className={className} viewBox="0 0 24 24" aria-hidden>
     <path d="M8 5v14l11-7z" fill="currentColor" />
@@ -70,8 +69,44 @@ export const Bookmark = ({ className = "" }: { className?: string }) => (
   </svg>
 );
 
+export const Sun = ({ className = "" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" aria-hidden fill="none">
+    <circle cx="12" cy="12" r="4.5" stroke="currentColor" strokeWidth="2" />
+    <path
+      d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8L6 18M18 6l1.8-1.8"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const Moon = ({ className = "" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" aria-hidden fill="none">
+    <path
+      d="M20.5 14.5A8.5 8.5 0 019.5 3.5a8.5 8.5 0 1011 11z"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 export const ArrowLeft = ({ className = "" }: { className?: string }) => (
   <svg className={className} viewBox="0 0 24 24" aria-hidden fill="none">
     <path d="M19 12H5M12 5l-7 7 7 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+export const Expand = ({ className = "" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" aria-hidden fill="none">
+    <path d="M8 3H4a1 1 0 00-1 1v4M16 3h4a1 1 0 011 1v4M8 21H4a1 1 0 01-1-1v-4M16 21h4a1 1 0 001-1v-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+export const Collapse = ({ className = "" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" aria-hidden fill="none">
+    <path d="M4 9h4a1 1 0 001-1V4M20 9h-4a1 1 0 01-1-1V4M4 15h4a1 1 0 011 1v4M20 15h-4a1 1 0 00-1 1v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
