@@ -2,6 +2,15 @@
 
 A Next.js AI chat application powered by the Groq API, built with TypeScript and Tailwind CSS.
 
+## Features
+
+- **Streaming responses** — tokens render as Groq generates them, with a Stop button to cancel mid-stream.
+- **Multiple chat sessions** — a sidebar to create, switch, rename, and delete chats, persisted to `localStorage`.
+- **Input validation & rate limiting** — requests are validated with zod and capped per-IP (20 req/min) on the API route.
+- **Robustness** — per-request timeout and retry-with-backoff on transient Groq errors, structured JSON server logs, and a React error boundary around the UI.
+
+> The rate limiter is in-memory, so it resets on server restart and isn't shared across multiple server instances. Swap in Redis/Upstash if you deploy behind more than one instance.
+
 ---
 
 ## Local Development
