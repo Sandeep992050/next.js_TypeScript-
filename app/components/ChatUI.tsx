@@ -567,7 +567,7 @@ export default function ChatUI() {
         </header>
 
         <div className="relative flex-1 min-h-0">
-          <div ref={scrollContainerRef} className="h-full overflow-y-auto overscroll-contain px-4 py-6 space-y-4">
+          <div ref={scrollContainerRef} data-testid="messages" className="h-full overflow-y-auto overscroll-contain px-4 py-6 space-y-4">
             {messages.length === 0 && (
               <div className="flex flex-col items-center justify-center text-center mt-16 md:mt-24 px-4">
                 <div className="w-12 h-12 rounded-full bg-gradient-to-br from-purple-500 to-blue-500 flex items-center justify-center text-white text-lg font-semibold mb-4">
