@@ -43,6 +43,9 @@ export async function POST(request: Request) {
   }
 
   const encoder = new TextEncoder()
+  // Aborted when the client stops or disconnects, so Groq stops generating too.
+  const upstream = new AbortController()
+  request.signal.addEventListener('abort', () => upstream.abort())
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -51,9 +54,11 @@ export async function POST(request: Request) {
       }
 
       try {
-        for await (const delta of streamGroqCompletion(apiKey, parsed.data.messages, requestId)) {
+        for await (const delta of streamGroqCompletion(apiKey, parsed.data.messages, requestId, upstream.signal)) {
+          if (upstream.signal.aborted) break
           send({ type: 'delta', content: delta })
         }
+        if (upstream.signal.aborted) return
         send({ type: 'done' })
         logger.info('chat: request completed', {
           requestId,
@@ -61,6 +66,7 @@ export async function POST(request: Request) {
           messageCount: parsed.data.messages.length,
         })
       } catch (err) {
+        if (upstream.signal.aborted) return
         const message = err instanceof GroqError ? err.message : 'Internal server error'
         logger.error('chat: request failed', {
           requestId,
@@ -69,8 +75,15 @@ export async function POST(request: Request) {
         })
         send({ type: 'error', message })
       } finally {
-        controller.close()
+        if (upstream.signal.aborted) {
+          logger.info('chat: client disconnected', { requestId, durationMs: Date.now() - startedAt })
+        } else {
+          controller.close()
+        }
       }
+    },
+    cancel() {
+      upstream.abort()
     },
   })
 

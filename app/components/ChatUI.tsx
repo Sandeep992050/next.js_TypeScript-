@@ -1,13 +1,27 @@
 'use client'
 
-import { useState, useRef, useEffect } from 'react'
+import { useCallback, useState, useRef, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import 'highlight.js/styles/github-dark.css'
 import Sidebar from './Sidebar'
 import type { ChatMessage, ChatSession } from '../lib/types'
-import { createSession, loadSessions, saveSessions, titleFromContent } from '../lib/chatStorage'
+import {
+  DEFAULT_TITLE,
+  DELETED_KEY,
+  STORAGE_KEY,
+  createSession,
+  loadDeletedIds,
+  loadSessions,
+  markDeleted,
+  mergeSessions,
+  saveSessions,
+  titleFromContent,
+} from '../lib/chatStorage'
+import { buildRequestMessages } from '../lib/chatHistory'
+import { MAX_MESSAGE_CHARS } from '../lib/limits'
+import { stripMarkdown } from '../lib/markdown'
 import { logger } from '../lib/logger'
 
 const EMPTY_MESSAGES: ChatMessage[] = []
@@ -15,25 +29,7 @@ const EMPTY_MESSAGES: ChatMessage[] = []
 // Frozen branch snapshots store plain messages — strip any branch metadata
 // so old branches-of-branches don't nest inside each other.
 function stripBranchMeta(msgs: ChatMessage[]): ChatMessage[] {
-  return msgs.map(({ role, content }) => ({ role, content }))
-}
-
-function stripMarkdown(md: string): string {
-  return md
-    .replace(/```[\s\S]*?```/g, (m) => m.replace(/```\w*\n?/g, '').replace(/```/g, ''))
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/^#{1,6}\s+(.+)$/gm, '$1')
-    .replace(/\*\*(.+?)\*\*/g, '$1')
-    .replace(/\*(.+?)\*/g, '$1')
-    .replace(/~~(.+?)~~/g, '$1')
-    .replace(/\[(.+?)\]\(.+?\)/g, '$1')
-    .replace(/^\s*[-*+]\s+/gm, '• ')
-    .replace(/^\s*\d+\.\s+/gm, '')
-    .replace(/^\s*>\s*/gm, '')
-    .replace(/^[-|:\s]+$/gm, '')
-    .replace(/\|/g, ' | ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
+  return msgs.map(({ role, content, error }) => (error ? { role, content, error } : { role, content }))
 }
 
 function CopyIcon() {
@@ -174,10 +170,11 @@ function AssistantMessage({ content }: { content: string }) {
           <em className="italic text-gray-700 dark:text-zinc-300">{children}</em>
         ),
         code: ({ className, children, ...props }) => {
-          const isBlock = className?.includes('language-')
+          // Only block code keeps its line breaks; a block may have no language.
+          const isBlock = className?.includes('language-') || String(children).includes('\n')
           if (isBlock) {
             return (
-              <code className={`${className} text-sm`} {...props}>
+              <code className={`${className ?? 'hljs'} text-sm`} {...props}>
                 {children}
               </code>
             )
@@ -216,6 +213,11 @@ function AssistantMessage({ content }: { content: string }) {
             {children}
           </td>
         ),
+        a: ({ href, children }) => (
+          <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline">
+            {children}
+          </a>
+        ),
         hr: () => <hr className="my-4 border-gray-200 dark:border-zinc-600" />,
       }}
     >
@@ -245,23 +247,58 @@ export default function ChatUI() {
   const streamTargetRef = useRef('')
   const revealedLenRef = useRef(0)
   const revealFrameRef = useRef<number | null>(null)
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const sessionsRef = useRef(sessions)
+  const stickToBottomRef = useRef(true)
+
+  // Another tab may have saved chats since we last looked, so add ours to
+  // what's stored rather than overwriting it.
+  const persist = useCallback(() => {
+    const deleted = loadDeletedIds()
+    saveSessions(mergeSessions(sessionsRef.current, loadSessions()).filter((s) => !deleted.has(s.id)))
+  }, [])
 
   useEffect(() => {
-    const timeout = setTimeout(() => saveSessions(sessions), 300)
+    sessionsRef.current = sessions
+    const timeout = setTimeout(persist, 300)
     return () => clearTimeout(timeout)
-  }, [sessions])
+  }, [sessions, persist])
 
-  const activeSession = sessions.find((s) => s.id === activeId)
+  useEffect(() => {
+    // Saves are delayed, so save right away if the page is closing.
+    window.addEventListener('pagehide', persist)
+    return () => window.removeEventListener('pagehide', persist)
+  }, [persist])
+
+  useEffect(() => {
+    // Fires only for changes made by other tabs.
+    const handleStorage = (e: StorageEvent) => {
+      if ((e.key !== STORAGE_KEY && e.key !== DELETED_KEY) || e.newValue === null) return
+      const stored = loadSessions()
+      const deleted = loadDeletedIds()
+      setSessions((prev) => {
+        const merged = mergeSessions(stored, prev).filter((s) => !deleted.has(s.id))
+        return merged.length > 0 ? merged : [createSession()]
+      })
+    }
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
+  }, [])
+
+  // Falls back to the newest chat if another tab deleted the open one.
+  const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
   const messages = activeSession?.messages ?? EMPTY_MESSAGES
 
   useEffect(() => {
     // 'auto' (instant) — a 'smooth' scroll re-triggered on every streamed
     // token fights its own previous animation and looks like it's vibrating.
-    bottomRef.current?.scrollIntoView({ behavior: 'auto' })
+    // Skipped once the user scrolls up to read.
+    if (stickToBottomRef.current) bottomRef.current?.scrollIntoView({ behavior: 'auto' })
   }, [messages, loading])
 
   useEffect(() => {
     return () => {
+      clearTimeout(copiedTimerRef.current)
       if (revealFrameRef.current !== null) cancelAnimationFrame(revealFrameRef.current)
     }
   }, [])
@@ -269,8 +306,13 @@ export default function ChatUI() {
   useEffect(() => {
     const el = scrollContainerRef.current
     if (!el) return
+    let lastTop = el.scrollTop
     const handleScroll = () => {
       const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+      if (distanceFromBottom < 2) stickToBottomRef.current = true
+      else if (el.scrollTop < lastTop) stickToBottomRef.current = false
+      else if (distanceFromBottom < 40) stickToBottomRef.current = true
+      lastTop = el.scrollTop
       setShowScrollButton(distanceFromBottom > 200)
     }
     el.addEventListener('scroll', handleScroll)
@@ -288,38 +330,43 @@ export default function ChatUI() {
     setSessions((prev) => prev.map((s) => (s.id === id ? updater(s) : s)))
   }
 
+  const openSession = (id: string) => {
+    stickToBottomRef.current = true
+    setActiveId(id)
+    setInput('')
+    setEditingIndex(null)
+    setCopiedIndex(null)
+  }
+
   const createNewChat = () => {
     if (loading) return
     const fresh = createSession()
     setSessions((prev) => [fresh, ...prev])
-    setActiveId(fresh.id)
-    setInput('')
-    setEditingIndex(null)
+    openSession(fresh.id)
     setSidebarOpen(false)
   }
 
   const selectSession = (id: string) => {
-    if (loading || id === activeId) return
-    setActiveId(id)
-    setInput('')
-    setEditingIndex(null)
+    if (loading || id === activeSession?.id) return
+    openSession(id)
   }
 
   const deleteSession = (id: string) => {
     if (loading) return
+    markDeleted(id)
     const remaining = sessions.filter((s) => s.id !== id)
     if (remaining.length === 0) {
       const fresh = createSession()
       setSessions([fresh])
-      setActiveId(fresh.id)
+      openSession(fresh.id)
     } else {
       setSessions(remaining)
-      if (id === activeId) setActiveId(remaining[0].id)
+      if (id === activeSession?.id) openSession(remaining[0].id)
     }
   }
 
   const renameSession = (id: string, title: string) => {
-    updateSession(id, (s) => ({ ...s, title }))
+    updateSession(id, (s) => ({ ...s, title, updatedAt: Date.now() }))
   }
 
   const copyToClipboard = async (text: string) => {
@@ -345,13 +392,15 @@ export default function ChatUI() {
     try {
       await copyToClipboard(plain)
       setCopiedIndex(index)
-      setTimeout(() => setCopiedIndex(null), 2000)
+      clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = setTimeout(() => setCopiedIndex(null), 2000)
     } catch (err) {
       logger.warn('ui: copy to clipboard failed', { error: err instanceof Error ? err.message : String(err) })
     }
   }
 
   const startEdit = (index: number) => {
+    if (loading) return
     setInput(messages[index].content)
     setEditingIndex(index)
     inputRef.current?.focus()
@@ -391,18 +440,20 @@ export default function ChatUI() {
 
   const sendMessage = async (overrideText?: string) => {
     const text = overrideText ?? input
-    if (!text.trim() || loading || !activeSession) return
+    if (!text.trim() || text.length > MAX_MESSAGE_CHARS || loading || !activeSession) return
 
     const sessionId = activeSession.id
-    const baseMessages = editingIndex !== null ? messages.slice(0, editingIndex) : messages
+    // Another tab may have changed this chat, so check the message is still there.
+    const edited = editingIndex !== null && messages[editingIndex]?.role === 'user' ? messages[editingIndex] : null
+    const baseMessages = editingIndex !== null && edited ? messages.slice(0, editingIndex) : messages
     const isFirstMessage = baseMessages.length === 0
+    stickToBottomRef.current = true
 
     let editedUserMessage: ChatMessage = { role: 'user', content: text }
 
-    if (editingIndex !== null) {
+    if (editingIndex !== null && edited) {
       // Editing doesn't discard the old question + its answer — it stashes
       // them as a branch so you can flip back, same as ChatGPT's edit UX.
-      const edited = messages[editingIndex]
       const oldTail = stripBranchMeta(messages.slice(editingIndex))
       const branches = edited.branches ? [...edited.branches] : [oldTail]
       const activeBranch = edited.activeBranch ?? 0
@@ -410,15 +461,19 @@ export default function ChatUI() {
       branches.push([{ role: 'user', content: text }])
 
       editedUserMessage = { role: 'user', content: text, branches, activeBranch: branches.length - 1 }
-      setEditingIndex(null)
     }
+    setEditingIndex(null)
 
     const newMessages: ChatMessage[] = [...baseMessages, editedUserMessage]
 
     updateSession(sessionId, (s) => ({
       ...s,
       messages: newMessages,
-      title: isFirstMessage ? titleFromContent(text) : s.title,
+      // Keep a name the user chose themselves.
+      title:
+        isFirstMessage && (s.title === DEFAULT_TITLE || (edited && s.title === titleFromContent(edited.content)))
+          ? titleFromContent(text)
+          : s.title,
       updatedAt: Date.now(),
     }))
     setInput('')
@@ -436,23 +491,28 @@ export default function ChatUI() {
     streamTargetRef.current = ''
     revealedLenRef.current = 0
 
+    const showReply = (content: string) => {
+      updateSession(sessionId, (s) => ({
+        ...s,
+        messages: [...newMessages, { role: 'assistant', content }],
+        updatedAt: Date.now(),
+      }))
+    }
+
     const flushReveal = () => {
       if (revealFrameRef.current !== null) {
         cancelAnimationFrame(revealFrameRef.current)
         revealFrameRef.current = null
       }
       revealedLenRef.current = streamTargetRef.current.length
-      updateSession(sessionId, (s) => ({
-        ...s,
-        messages: [...newMessages, { role: 'assistant', content: streamTargetRef.current }],
-      }))
+      showReply(streamTargetRef.current)
     }
 
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: newMessages }),
+        body: JSON.stringify({ messages: buildRequestMessages(newMessages) }),
         signal: controller.signal,
       })
 
@@ -461,10 +521,7 @@ export default function ChatUI() {
         throw new Error(data.error ?? `Request failed (${res.status})`)
       }
 
-      updateSession(sessionId, (s) => ({
-        ...s,
-        messages: [...newMessages, { role: 'assistant', content: '' }],
-      }))
+      showReply('')
 
       let streamDone = false
 
@@ -475,10 +532,7 @@ export default function ChatUI() {
           if (current < target.length) {
             const step = Math.max(1, Math.ceil((target.length - current) / 8))
             revealedLenRef.current = Math.min(target.length, current + step)
-            updateSession(sessionId, (s) => ({
-              ...s,
-              messages: [...newMessages, { role: 'assistant', content: target.slice(0, revealedLenRef.current) }],
-            }))
+            showReply(target.slice(0, revealedLenRef.current))
           }
           if (!streamDone || revealedLenRef.current < streamTargetRef.current.length) {
             revealFrameRef.current = requestAnimationFrame(revealTick)
@@ -494,6 +548,7 @@ export default function ChatUI() {
       const decoder = new TextDecoder()
       let buffer = ''
       let streamError: string | null = null
+      let finished = false
 
       while (true) {
         const { done, value } = await reader.read()
@@ -510,25 +565,38 @@ export default function ChatUI() {
             streamTargetRef.current += event.content
           } else if (event.type === 'error') {
             streamError = event.message
+          } else if (event.type === 'done') {
+            finished = true
           }
         }
       }
 
       streamDone = true
-      await revealDonePromise
+      // Browsers pause animation frames in background tabs, which would leave
+      // the reply unsaved until the user comes back.
+      if (document.hidden) flushReveal()
+      else await revealDonePromise
 
       if (streamError) throw new Error(streamError)
+      if (!finished) throw new Error('The connection closed before the reply finished. Please try again.')
+      if (!streamTargetRef.current.trim()) throw new Error('The model sent an empty reply. Please try again.')
     } catch (err) {
       flushReveal()
-      if (err instanceof Error && err.name === 'AbortError') {
+      // Drop the reply bubble if nothing arrived; an empty message would show
+      // loading dots forever.
+      const dropEmptyReply = (msgs: ChatMessage[]) =>
+        msgs.at(-1)?.role === 'assistant' && !msgs.at(-1)?.content.trim() ? msgs.slice(0, -1) : msgs
+
+      if (controller.signal.aborted) {
         // user stopped generation — keep whatever streamed in so far
+        updateSession(sessionId, (s) => ({ ...s, messages: dropEmptyReply(s.messages) }))
       } else {
         const message = err instanceof Error ? err.message : 'Something went wrong. Please try again.'
-        updateSession(sessionId, (s) => {
-          const last = s.messages[s.messages.length - 1]
-          const withoutEmptyDraft = last?.role === 'assistant' && last.content === '' ? s.messages.slice(0, -1) : s.messages
-          return { ...s, messages: [...withoutEmptyDraft, { role: 'assistant', content: `Error: ${message}` }] }
-        })
+        updateSession(sessionId, (s) => ({
+          ...s,
+          messages: [...dropEmptyReply(s.messages), { role: 'assistant', content: `Error: ${message}`, error: true }],
+          updatedAt: Date.now(),
+        }))
       }
     } finally {
       setLoading(false)
@@ -536,11 +604,13 @@ export default function ChatUI() {
     }
   }
 
+  const tooLong = input.length > MAX_MESSAGE_CHARS
+
   return (
     <div className="flex h-dvh bg-gray-50 dark:bg-zinc-900 overscroll-none">
       <Sidebar
         sessions={sessions}
-        activeId={activeId}
+        activeId={activeSession?.id ?? activeId}
         isOpen={sidebarOpen}
         onSelect={selectSession}
         onCreate={createNewChat}
@@ -595,11 +665,11 @@ export default function ChatUI() {
                 <div className={`flex gap-2 max-w-[85%] sm:max-w-[75%] ${msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
                   {msg.role === 'user' ? <UserAvatar /> : <AssistantAvatar />}
                   {msg.role === 'user' ? (
-                    <div className="rounded-2xl rounded-br-sm px-4 py-3 text-sm leading-relaxed bg-blue-600 text-white">
+                    <div className="rounded-2xl rounded-br-sm px-4 py-3 text-sm leading-relaxed bg-blue-600 text-white min-w-0 whitespace-pre-wrap wrap-anywhere">
                       {msg.content}
                     </div>
                   ) : (
-                    <div className="rounded-2xl rounded-bl-sm px-5 py-4 text-sm bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 shadow-sm min-w-0">
+                    <div className="rounded-2xl rounded-bl-sm px-5 py-4 text-sm bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 shadow-sm min-w-0 wrap-anywhere">
                       {msg.content ? (
                         <AssistantMessage content={msg.content} />
                       ) : (
@@ -665,7 +735,8 @@ export default function ChatUI() {
                       <button
                         onClick={() => startEdit(i)}
                         title="Edit"
-                        className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-gray-400 hover:text-gray-700 dark:hover:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-700 transition-colors"
+                        disabled={loading}
+                        className="disabled:opacity-40 flex items-center gap-1 px-2 py-1 rounded-md text-xs text-gray-400 hover:text-gray-700 dark:hover:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-700 transition-colors"
                       >
                         <EditIcon />
                         <span>Edit</span>
@@ -709,6 +780,11 @@ export default function ChatUI() {
           className="bg-white dark:bg-zinc-800 border-t border-gray-200 dark:border-zinc-700 px-4 py-4"
           style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
         >
+          {tooLong && (
+            <p role="alert" className="max-w-3xl mx-auto mb-2 text-xs text-red-600 dark:text-red-400">
+              Message is too long: {input.length.toLocaleString()} of {MAX_MESSAGE_CHARS.toLocaleString()} characters.
+            </p>
+          )}
           <div className={`flex items-end gap-2 max-w-3xl mx-auto border rounded-2xl bg-gray-50 dark:bg-zinc-700 px-2 py-2 focus-within:ring-2 transition-colors ${editingIndex !== null
               ? 'border-amber-400 dark:border-amber-500 focus-within:ring-amber-400'
               : 'border-gray-300 dark:border-zinc-600 focus-within:ring-blue-500'
@@ -719,14 +795,14 @@ export default function ChatUI() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                // isComposing: Enter is picking a suggestion in Hindi and other input tools
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault()
                   sendMessage()
                 }
               }}
               placeholder={editingIndex !== null ? 'Edit your message...' : 'Type your message...'}
-              disabled={loading}
-              className="flex-1 resize-none max-h-[200px] bg-transparent px-2 py-2 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-zinc-400 focus:outline-none disabled:opacity-50"
+              className="flex-1 resize-none max-h-[200px] bg-transparent px-2 py-2 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-zinc-400 focus:outline-none"
             />
             {loading ? (
               <button
@@ -739,7 +815,7 @@ export default function ChatUI() {
             ) : (
               <button
                 onClick={() => sendMessage()}
-                disabled={!input.trim()}
+                disabled={!input.trim() || tooLong}
                 title={editingIndex !== null ? 'Update' : 'Send'}
                 className={`flex-shrink-0 flex items-center justify-center w-9 h-9 rounded-full text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${editingIndex !== null
                     ? 'bg-amber-500 hover:bg-amber-600'

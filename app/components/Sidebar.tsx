@@ -32,6 +32,18 @@ function TrashIcon() {
   )
 }
 
+function PencilIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17 3a2.83 2.83 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z" />
+    </svg>
+  )
+}
+
+// Hidden until hover on desktop; always visible on touch screens, which can't hover.
+const ACTION_CLASS =
+  'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 text-gray-400 transition-opacity'
+
 export default function Sidebar({ sessions, activeId, isOpen, onSelect, onCreate, onDelete, onRename, onClose }: SidebarProps) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draftTitle, setDraftTitle] = useState('')
@@ -99,23 +111,40 @@ export default function Sidebar({ sessions, activeId, isOpen, onSelect, onCreate
                 onChange={(e) => setDraftTitle(e.target.value)}
                 onBlur={() => commitRename(session.id)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') commitRename(session.id)
+                  // Enter also confirms a suggestion in Hindi and other input tools.
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitRename(session.id)
                   if (e.key === 'Escape') setEditingId(null)
                 }}
                 onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
                 className="flex-1 min-w-0 bg-transparent border border-blue-400 rounded px-1 outline-none"
               />
             ) : (
               <span className="flex-1 min-w-0 truncate">{session.title}</span>
             )}
 
+            {editingId !== session.id && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  startRename(session)
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+                title="Rename chat"
+                className={`${ACTION_CLASS} hover:text-blue-500`}
+              >
+                <PencilIcon />
+              </button>
+            )}
+
             <button
+              onDoubleClick={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation()
                 onDelete(session.id)
               }}
               title="Delete chat"
-              className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 transition-opacity"
+              className={`${ACTION_CLASS} hover:text-red-500`}
             >
               <TrashIcon />
             </button>

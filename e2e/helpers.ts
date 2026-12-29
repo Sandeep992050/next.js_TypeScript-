@@ -31,3 +31,28 @@ export async function clearChatStorage(page: Page) {
     window.localStorage.removeItem('chat-app:sessions')
   })
 }
+
+// Streams numbered paragraphs one at a time, for tests that need to act mid-reply.
+export async function mockSlowChat(page: Page, paragraphs: number, intervalMs: number) {
+  await page.addInitScript(
+    ([count, interval]) => {
+      window.fetch = async () => {
+        const encoder = new TextEncoder()
+        let i = 0
+        const body = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            await new Promise((resolve) => setTimeout(resolve, interval))
+            if (i === count) {
+              controller.enqueue(encoder.encode('{"type":"done"}\n'))
+              controller.close()
+              return
+            }
+            controller.enqueue(encoder.encode(`${JSON.stringify({ type: 'delta', content: `Paragraph ${i++}\n\n` })}\n`))
+          },
+        })
+        return new Response(body)
+      }
+    },
+    [paragraphs, intervalMs]
+  )
+}

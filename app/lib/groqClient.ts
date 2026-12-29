@@ -2,7 +2,7 @@ import { logger } from './logger'
 import type { ChatMessage } from './types'
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
-const MODEL = 'llama-3.3-70b-versatile'
+const MODEL = 'openai/gpt-oss-120b'
 const REQUEST_TIMEOUT_MS = 30_000
 const MAX_RETRIES = 2
 
@@ -44,58 +44,84 @@ async function requestGroqStream(apiKey: string, messages: ChatMessage[], signal
   return response.body
 }
 
+function parseDelta(line: string, requestId: string): string | undefined {
+  const trimmed = line.trim()
+  if (!trimmed.startsWith('data:')) return
+  const data = trimmed.slice(5).trim()
+  if (data === '[DONE]') return
+
+  let parsed
+  try {
+    parsed = JSON.parse(data)
+  } catch {
+    logger.warn('groq: failed to parse stream chunk', { requestId, data })
+    return
+  }
+  // Groq can fail after it has started answering, and reports that inside the stream.
+  if (parsed.error) throw new GroqError(parsed.error.message ?? 'Groq stopped the reply', 502)
+  return parsed.choices?.[0]?.delta?.content
+}
 
 export async function* streamGroqCompletion(
   apiKey: string,
   messages: ChatMessage[],
-  requestId: string
+  requestId: string,
+  signal?: AbortSignal
 ): AsyncGenerator<string> {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+    const abort = () => controller.abort()
+    if (signal?.aborted) abort()
+    signal?.addEventListener('abort', abort)
 
+    // The timeout limits each wait for Groq, not the whole answer, so long replies aren't cut off.
+    let timedOut = false
+    const withTimeout = async <T>(work: Promise<T>): Promise<T> => {
+      const timer = setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, REQUEST_TIMEOUT_MS)
+      try {
+        return await work
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+
+    let started = false
     try {
-      const body = await requestGroqStream(apiKey, messages, controller.signal)
+      const body = await withTimeout(requestGroqStream(apiKey, messages, controller.signal))
       const reader = body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
 
       while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
+        const { done, value } = await withTimeout(reader.read())
+        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
 
         const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
+        buffer = done ? '' : (lines.pop() ?? '')
 
         for (const line of lines) {
-          const trimmed = line.trim()
-          if (!trimmed.startsWith('data:')) continue
-          const data = trimmed.slice(5).trim()
-          if (data === '[DONE]') continue
-
-          try {
-            const parsed = JSON.parse(data)
-            const delta: string | undefined = parsed.choices?.[0]?.delta?.content
-            if (delta) yield delta
-          } catch {
-            logger.warn('groq: failed to parse stream chunk', { requestId, data })
+          const delta = parseDelta(line, requestId)
+          if (delta) {
+            started = true
+            yield delta
           }
         }
+        if (done) return
       }
-
-      clearTimeout(timeout)
-      return
     } catch (err) {
-      clearTimeout(timeout)
+      if (signal?.aborted) throw err
 
       const status = err instanceof GroqError ? err.status : 0
-      const isAbort = err instanceof Error && err.name === 'AbortError'
-      const retryable = isAbort || status === 0 || isRetryableStatus(status)
+      // Once text has been sent, a retry would repeat the answer from the start.
+      const retryable = !started && (timedOut || status === 0 || isRetryableStatus(status))
 
       if (!retryable || attempt === MAX_RETRIES) {
         if (err instanceof GroqError) throw err
-        throw new GroqError(isAbort ? 'Groq request timed out' : 'Failed to reach Groq API', 502)
+        if (timedOut) throw new GroqError('Groq request timed out', 502)
+        throw new GroqError(started ? 'Lost connection to Groq before the reply finished' : 'Failed to reach Groq API', 502)
       }
 
       const backoffMs = 300 * 2 ** attempt
@@ -106,6 +132,10 @@ export async function* streamGroqCompletion(
         error: err instanceof Error ? err.message : String(err),
       })
       await new Promise((resolve) => setTimeout(resolve, backoffMs))
+    } finally {
+      signal?.removeEventListener('abort', abort)
+      // Also releases the connection when the caller stops reading early.
+      controller.abort()
     }
   }
 }
